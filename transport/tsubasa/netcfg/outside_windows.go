@@ -38,6 +38,7 @@ func winInterfaceStates() (hardware, up map[uint32]bool) {
 // metrics was a disconnected Wi-Fi adapter's.
 type mibIPInterfaceRow struct {
 	Family                         uint16
+	_                              [3]uint16 // match Windows 8-byte alignment for InterfaceLuid on 32-bit targets
 	InterfaceLuid                  uint64
 	InterfaceIndex                 uint32
 	MaxReassemblySize              uint32
