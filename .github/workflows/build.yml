@@ -30,7 +30,7 @@ on:
         required: false
         type: string
       resume_run_id:
-        description: "Optional: previous run ID to resume from (skips targets whose artifacts already exist)"
+        description: "Optional: previous run ID(s) comma-separated to resume from (skips targets whose artifacts already exist)"
         required: false
         type: string
         default: ""
@@ -821,16 +821,26 @@ jobs:
         run: |-
           git ls-remote --exit-code --tags origin v${{ needs.calculate_version.outputs.version }} || echo "PUBLISHED=false" >> "$GITHUB_ENV"
           git tag v${{ needs.calculate_version.outputs.version }} -f
-      - name: Download libraries (resumed run)
+      - name: Download libraries (resumed runs)
         if: inputs.resume_run_id != ''
-        continue-on-error: true
-        uses: actions/download-artifact@v5
-        with:
-          run-id: ${{ inputs.resume_run_id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          pattern: libbox-android-*
-          path: libbox-inputs
-          merge-multiple: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RESUME_RUN_IDS: ${{ inputs.resume_run_id }}
+        run: |-
+          set -euo pipefail
+          mkdir -p libbox-inputs
+          IFS=',' read -ra RUN_IDS <<< "$RESUME_RUN_IDS"
+          for rid in "${RUN_IDS[@]}"; do
+            rid="$(echo "$rid" | xargs)"
+            [[ -z "$rid" ]] && continue
+            tmp_dir="$RUNNER_TEMP/resume-android-$rid"
+            rm -rf "$tmp_dir" && mkdir -p "$tmp_dir"
+            if gh run download "$rid" -p "libbox-android-*" -D "$tmp_dir" 2>/dev/null; then
+              for d in "$tmp_dir"/libbox-android-*; do
+                [[ -d "$d" ]] && cp -a "$d"/* libbox-inputs/
+              done
+            fi
+          done
       - name: Download libraries (current run)
         if: needs.build_android_library.result == 'success'
         continue-on-error: true
@@ -849,7 +859,7 @@ jobs:
           cd clients/android
           git checkout main
       - name: Checkout dev branch
-        if: github.ref == 'refs/heads/testing'
+        if: github.ref == 'refs/heads/testing' || github.ref == 'refs/heads/main'
         run: |-
           cd clients/android
           git checkout dev
@@ -1029,7 +1039,7 @@ jobs:
       - name: Checkout Windows client
         run: git submodule update --init clients/windows
       - name: Checkout dev branch
-        if: github.ref == 'refs/heads/testing'
+        if: github.ref == 'refs/heads/testing' || github.ref == 'refs/heads/main'
         run: git -C clients/windows checkout dev
       - name: Setup Go
         uses: actions/setup-go@v5
@@ -1156,7 +1166,7 @@ jobs:
         if: github.ref == 'refs/heads/stable' && github.event_name != 'workflow_dispatch'
         run: git -C clients/desktop checkout main
       - name: Checkout dev branch
-        if: github.ref == 'refs/heads/testing'
+        if: github.ref == 'refs/heads/testing' || github.ref == 'refs/heads/main'
         run: git -C clients/desktop checkout dev
       - name: Checkout desktop submodules
         run: git -C clients/desktop submodule update --init --recursive
@@ -1437,7 +1447,7 @@ jobs:
           cd clients/apple
           git checkout main
       - name: Checkout dev branch
-        if: matrix.if && github.ref == 'refs/heads/testing'
+        if: matrix.if && (github.ref == 'refs/heads/testing' || github.ref == 'refs/heads/main')
         run: |-
           cd clients/apple
           git checkout dev
@@ -1574,15 +1584,20 @@ jobs:
         if: matrix.if && matrix.type != 'jailbreak'
         run: |-
           defaults write com.apple.dt.Xcode IDESkipPackagePluginFingerprintValidatation -bool YES
-      - name: Download library (resumed run)
+      - name: Download library (resumed runs)
         if: matrix.if && inputs.resume_run_id != ''
-        continue-on-error: true
-        uses: actions/download-artifact@v5
-        with:
-          run-id: ${{ inputs.resume_run_id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          name: libbox-apple-${{ matrix.platform }}
-          path: clients/apple/Frameworks/Libbox
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RESUME_RUN_IDS: ${{ inputs.resume_run_id }}
+        run: |-
+          set -euo pipefail
+          mkdir -p clients/apple/Frameworks/Libbox
+          IFS=',' read -ra RUN_IDS <<< "$RESUME_RUN_IDS"
+          for rid in "${RUN_IDS[@]}"; do
+            rid="$(echo "$rid" | xargs)"
+            [[ -z "$rid" ]] && continue
+            gh run download "$rid" -n "libbox-apple-${{ matrix.platform }}" -D clients/apple/Frameworks/Libbox 2>/dev/null || true
+          done
       - name: Download library (current run)
         if: matrix.if && needs.build_apple_library.result == 'success'
         continue-on-error: true
@@ -1779,16 +1794,24 @@ jobs:
           git ls-remote --exit-code --tags origin v${{ needs.calculate_version.outputs.version }} || echo "PUBLISHED=false" >> "$GITHUB_ENV"
           git tag v${{ needs.calculate_version.outputs.version }} -f
           echo "VERSION=${{ needs.calculate_version.outputs.version }}" >> "$GITHUB_ENV"
-      - name: Download builds (resumed run)
+      - name: Download builds (resumed runs)
         if: inputs.resume_run_id != ''
-        continue-on-error: true
-        uses: actions/download-artifact@v5
-        with:
-          run-id: ${{ inputs.resume_run_id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          pattern: binary-*
-          path: dist
-          merge-multiple: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RESUME_RUN_IDS: ${{ inputs.resume_run_id }}
+        run: |-
+          set -euo pipefail
+          mkdir -p dist
+          IFS=',' read -ra RUN_IDS <<< "$RESUME_RUN_IDS"
+          for rid in "${RUN_IDS[@]}"; do
+            rid="$(echo "$rid" | xargs)"
+            [[ -z "$rid" ]] && continue
+            tmp_dir="$RUNNER_TEMP/resume-bin-$rid"
+            rm -rf "$tmp_dir" && mkdir -p "$tmp_dir"
+            if gh run download "$rid" -p "binary-*" -D "$tmp_dir" 2>/dev/null; then
+              find "$tmp_dir" -type f -exec cp -f {} dist/ \;
+            fi
+          done
       - name: Download builds
         continue-on-error: true
         uses: actions/download-artifact@v5
@@ -1796,15 +1819,20 @@ jobs:
           pattern: binary-*
           path: dist
           merge-multiple: true
-      - name: Download Apple libraries (resumed run, unsigned)
+      - name: Download Apple libraries (resumed runs, unsigned)
         if: needs.calculate_version.outputs.has_apple_standalone != 'true' && inputs.resume_run_id != ''
-        continue-on-error: true
-        uses: actions/download-artifact@v5
-        with:
-          run-id: ${{ inputs.resume_run_id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          pattern: libbox-apple-*
-          path: apple-libbox
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RESUME_RUN_IDS: ${{ inputs.resume_run_id }}
+        run: |-
+          set -euo pipefail
+          mkdir -p apple-libbox
+          IFS=',' read -ra RUN_IDS <<< "$RESUME_RUN_IDS"
+          for rid in "${RUN_IDS[@]}"; do
+            rid="$(echo "$rid" | xargs)"
+            [[ -z "$rid" ]] && continue
+            gh run download "$rid" -p "libbox-apple-*" -D apple-libbox 2>/dev/null || true
+          done
       - name: Download Apple libraries (unsigned)
         if: needs.calculate_version.outputs.has_apple_standalone != 'true'
         continue-on-error: true

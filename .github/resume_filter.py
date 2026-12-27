@@ -108,15 +108,20 @@ def load_existing_artifacts() -> set[str]:
     override = os.environ.get("EXISTING_ARTIFACTS_JSON", "").strip()
     if override:
         return set(json.loads(override))
-    run_id = os.environ.get("RESUME_RUN_ID", "").strip()
-    if not run_id:
+    raw_ids = os.environ.get("RESUME_RUN_ID", "").strip()
+    if not raw_ids:
         return set()
     repo = os.environ["GITHUB_REPOSITORY"]
-    out = subprocess.check_output(
-        ["gh", "api", "--paginate", f"repos/{repo}/actions/runs/{run_id}/artifacts", "--jq", ".artifacts[].name"],
-        text=True,
-    )
-    return {line.strip() for line in out.splitlines() if line.strip()}
+    names: set[str] = set()
+    for run_id in [x.strip() for x in raw_ids.split(",") if x.strip()]:
+        out = subprocess.check_output(
+            ["gh", "api", "--paginate", f"repos/{repo}/actions/runs/{run_id}/artifacts", "--jq", ".artifacts[].name"],
+            text=True,
+        )
+        for line in out.splitlines():
+            if line.strip():
+                names.add(line.strip())
+    return names
 
 
 def main() -> None:

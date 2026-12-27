@@ -26,12 +26,20 @@ fi
 
 PROJECT=$(cd "$(dirname "$0")/.."; pwd)
 
-# Convert version to APK format:
+# Convert version to valid APK metadata format (filename still keeps original VERSION):
 #   1.13.0-beta.8  -> 1.13.0_beta8-r0
 #   1.13.0-rc.3    -> 1.13.0_rc3-r0
-#   1.13.0         -> 1.13.0-r0
-APK_VERSION=$(echo "$VERSION" | sed -E 's/-([a-z]+)\.([0-9]+)/_\1\2/')
-APK_VERSION="${APK_VERSION}-r0"
+#   1.15.0-cns.2   -> 1.15.0_p2-r0
+#   1.15.0-cns     -> 1.15.0-r0
+if [[ "$VERSION" =~ ^([0-9]+(\.[0-9]+)*)-(alpha|beta|pre|rc)\.([0-9]+)$ ]]; then
+  APK_VERSION="${BASH_REMATCH[1]}_${BASH_REMATCH[3]}${BASH_REMATCH[4]}-r0"
+elif [[ "$VERSION" =~ ^([0-9]+(\.[0-9]+)*)-[a-zA-Z0-9-]+\.([0-9]+)$ ]]; then
+  APK_VERSION="${BASH_REMATCH[1]}_p${BASH_REMATCH[3]}-r0"
+elif [[ "$VERSION" =~ ^([0-9]+(\.[0-9]+)*) ]]; then
+  APK_VERSION="${BASH_REMATCH[1]}-r0"
+else
+  APK_VERSION="0.0.0-r0"
+fi
 
 ROOT_DIR=$(mktemp -d)
 prepare_apk_root
