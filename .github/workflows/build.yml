@@ -29,6 +29,11 @@ on:
         description: "TestFlight test message"
         required: false
         type: string
+      resume_run_id:
+        description: "Optional: previous run ID to resume from (skips targets whose artifacts already exist)"
+        required: false
+        type: string
+        default: ""
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ inputs.build }}
@@ -38,6 +43,9 @@ jobs:
   calculate_version:
     name: Calculate version
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
       version: ${{ steps.outputs.outputs.version }}
       has_gpg: ${{ steps.signing.outputs.has_gpg }}
@@ -46,6 +54,24 @@ jobs:
       has_apple_app_store: ${{ steps.signing.outputs.has_apple_app_store }}
       has_asc_key: ${{ steps.signing.outputs.has_asc_key }}
       has_packages_deploy_key: ${{ steps.signing.outputs.has_packages_deploy_key }}
+      build_matrix: ${{ steps.resume.outputs.build_matrix }}
+      has_build: ${{ steps.resume.outputs.has_build }}
+      darwin_matrix: ${{ steps.resume.outputs.darwin_matrix }}
+      has_darwin: ${{ steps.resume.outputs.has_darwin }}
+      windows_matrix: ${{ steps.resume.outputs.windows_matrix }}
+      has_windows: ${{ steps.resume.outputs.has_windows }}
+      android_lib_matrix: ${{ steps.resume.outputs.android_lib_matrix }}
+      has_android_lib: ${{ steps.resume.outputs.has_android_lib }}
+      android_matrix: ${{ steps.resume.outputs.android_matrix }}
+      has_android: ${{ steps.resume.outputs.has_android }}
+      windows_client_matrix: ${{ steps.resume.outputs.windows_client_matrix }}
+      has_windows_client: ${{ steps.resume.outputs.has_windows_client }}
+      linux_client_matrix: ${{ steps.resume.outputs.linux_client_matrix }}
+      has_linux_client: ${{ steps.resume.outputs.has_linux_client }}
+      apple_lib_matrix: ${{ steps.resume.outputs.apple_lib_matrix }}
+      has_apple_lib: ${{ steps.resume.outputs.has_apple_lib }}
+      need_apple_standalone: ${{ steps.resume.outputs.need_apple_standalone }}
+      need_apple_jailbreak: ${{ steps.resume.outputs.need_apple_jailbreak }}
     steps:
       - name: Checkout
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5
@@ -101,9 +127,16 @@ jobs:
           [[ -n "$APPLE_DEVELOPMENT_CERTIFICATES_P12" && -n "$APPLE_DISTRIBUTION_CERTIFICATES_P12" ]] && echo "has_apple_app_store=true" >> "$GITHUB_OUTPUT" || echo "has_apple_app_store=false" >> "$GITHUB_OUTPUT"
           [[ -n "$ASC_KEY" && -n "$ASC_KEY_ID" ]] && echo "has_asc_key=true" >> "$GITHUB_OUTPUT" || echo "has_asc_key=false" >> "$GITHUB_OUTPUT"
           [[ -n "$PACKAGES_DEPLOY_KEY" ]] && echo "has_packages_deploy_key=true" >> "$GITHUB_OUTPUT" || echo "has_packages_deploy_key=false" >> "$GITHUB_OUTPUT"
+      - name: Compute pending build matrices (resume support)
+        id: resume
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESUME_RUN_ID: ${{ inputs.resume_run_id }}
+          INPUT_BUILD: ${{ inputs.build }}
+        run: python3 .github/resume_filter.py
   build:
     name: Build binary
-    if: github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Binary'
+    if: (github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Binary') && needs.calculate_version.outputs.has_build == 'true'
     runs-on: ubuntu-latest
     needs:
       - calculate_version
@@ -111,52 +144,7 @@ jobs:
       fail-fast: false
       max-parallel: 5
       matrix:
-        include:
-          - { os: linux, arch: amd64, variant: purego, naive: true }
-          - { os: linux, arch: amd64, variant: glibc, naive: true }
-          - { os: linux, arch: amd64, variant: musl, naive: true, debian: amd64, rpm: x86_64, pacman: x86_64, alpine: x86_64, openwrt: "x86_64" }
-
-          - { os: linux, arch: arm64, variant: purego, naive: true }
-          - { os: linux, arch: arm64, variant: glibc, naive: true }
-          - { os: linux, arch: arm64, variant: musl, naive: true, debian: arm64, rpm: aarch64, pacman: aarch64, alpine: aarch64, openwrt: "aarch64_cortex-a53 aarch64_cortex-a72 aarch64_cortex-a76 aarch64_generic" }
-
-          - { os: linux, arch: "386", go386: sse2 }
-          - { os: linux, arch: "386", variant: glibc, naive: true, go386: sse2 }
-          - { os: linux, arch: "386", variant: musl, naive: true, go386: sse2, debian: i386, rpm: i386, alpine: x86, openwrt: "i386_pentium4" }
-
-          - { os: linux, arch: arm, goarm: "7" }
-          - { os: linux, arch: arm, variant: glibc, naive: true, goarm: "7" }
-          - { os: linux, arch: arm, variant: musl, naive: true, goarm: "7", debian: armhf, rpm: armv7hl, pacman: armv7h, alpine: armv7, openwrt: "arm_cortex-a5_vfpv4 arm_cortex-a7_neon-vfpv4 arm_cortex-a7_vfpv4 arm_cortex-a8_vfpv3 arm_cortex-a9_neon arm_cortex-a9_vfpv3-d16 arm_cortex-a15_neon-vfpv4" }
-
-          - { os: linux, arch: mipsle, gomips: hardfloat, naive: true, variant: glibc }
-          - { os: linux, arch: mipsle, gomips: softfloat, naive: true, variant: musl, debian: mipsel, rpm: mipsel, openwrt: "mipsel_24kc mipsel_74kc mipsel_mips32" }
-          - { os: linux, arch: mips64le, gomips: hardfloat, naive: true, variant: glibc, debian: mips64el, rpm: mips64el }
-          - { os: linux, arch: riscv64, naive: true, variant: glibc }
-          - { os: linux, arch: riscv64, naive: true, variant: musl, debian: riscv64, rpm: riscv64, alpine: riscv64, openwrt: "riscv64_generic" }
-          - { os: linux, arch: loong64, naive: true, variant: glibc }
-          - { os: linux, arch: loong64, naive: true, variant: musl, debian: loongarch64, rpm: loongarch64, alpine: loongarch64, openwrt: "loongarch64_generic" }
-
-          - { os: linux, arch: "386", go386: softfloat, openwrt: "i386_pentium-mmx" }
-          - { os: linux, arch: arm, goarm: "5", openwrt: "arm_arm926ej-s arm_cortex-a7 arm_cortex-a9 arm_fa526 arm_xscale" }
-          - { os: linux, arch: arm, goarm: "6", debian: armel, rpm: armv6hl, openwrt: "arm_arm1176jzf-s_vfp" }
-          - { os: linux, arch: mips, gomips: softfloat, openwrt: "mips_24kc mips_4kec mips_mips32" }
-          - { os: linux, arch: mipsle, gomips: hardfloat, openwrt: "mipsel_24kc_24kf" }
-          - { os: linux, arch: mipsle, gomips: softfloat }
-          - { os: linux, arch: mips64, gomips: softfloat, openwrt: "mips64_mips64r2 mips64_octeonplus" }
-          - { os: linux, arch: mips64le, gomips: hardfloat }
-          - { os: linux, arch: mips64le, gomips: softfloat, openwrt: "mips64el_mips64r2" }
-          - { os: linux, arch: s390x, debian: s390x, rpm: s390x }
-          - { os: linux, arch: ppc64le, debian: ppc64el, rpm: ppc64le }
-          - { os: linux, arch: riscv64 }
-          - { os: linux, arch: loong64 }
-
-          - { os: windows, arch: amd64, legacy_win7: true, legacy_name: "windows-7" }
-          - { os: windows, arch: "386", legacy_win7: true, legacy_name: "windows-7" }
-
-          - { os: android, arch: arm64, ndk: "aarch64-linux-android23" }
-          - { os: android, arch: arm, ndk: "armv7a-linux-androideabi23" }
-          - { os: android, arch: amd64, ndk: "x86_64-linux-android23" }
-          - { os: android, arch: "386", ndk: "i686-linux-android23" }
+        include: ${{ fromJSON(needs.calculate_version.outputs.build_matrix) }}
     steps:
       - name: Checkout
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5
@@ -512,7 +500,7 @@ jobs:
           path: "dist"
   build_darwin:
     name: Build Darwin binaries
-    if: ${{ !failure() && !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Binary') }}
+    if: ${{ !failure() && !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Binary') && needs.calculate_version.outputs.has_darwin == 'true' }}
     runs-on: macos-latest
     timeout-minutes: 45
     needs:
@@ -522,10 +510,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        include:
-          - { arch: amd64 }
-          - { arch: arm64 }
-          - { arch: amd64, legacy_osx: true, legacy_name: "macos-10.13" }
+        include: ${{ fromJSON(needs.calculate_version.outputs.darwin_matrix) }}
     steps:
       - name: Checkout
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5
@@ -616,7 +601,7 @@ jobs:
           path: "dist"
   build_windows:
     name: Build Windows binaries
-    if: github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Binary'
+    if: (github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Binary') && needs.calculate_version.outputs.has_windows == 'true'
     runs-on: windows-latest
     timeout-minutes: 45
     needs:
@@ -625,10 +610,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        include:
-          - { arch: amd64, naive: true }
-          - { arch: "386" }
-          - { arch: arm64, naive: true }
+        include: ${{ fromJSON(needs.calculate_version.outputs.windows_matrix) }}
     steps:
       - name: Checkout
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5
@@ -720,7 +702,7 @@ jobs:
           path: "dist"
   build_android_library:
     name: Build Android library (${{ matrix.go_arch }})
-    if: (github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Android' || inputs.build == 'publish-android') && github.ref != 'refs/heads/oldstable'
+    if: (github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Android' || inputs.build == 'publish-android') && github.ref != 'refs/heads/oldstable' && needs.calculate_version.outputs.has_android_lib == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     needs:
@@ -729,11 +711,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        go_arch:
-          - "386"
-          - amd64
-          - arm
-          - arm64
+        go_arch: ${{ fromJSON(needs.calculate_version.outputs.android_lib_matrix) }}
     steps:
       - name: Checkout
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5
@@ -793,21 +771,18 @@ jobs:
           if-no-files-found: error
   build_android:
     name: Build Android (${{ matrix.variant }})
-    if: (github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Android') && github.ref != 'refs/heads/oldstable'
+    if: needs.calculate_version.result == 'success' && (needs.build_android_library.result == 'success' || needs.build_android_library.result == 'skipped') && !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Android') && github.ref != 'refs/heads/oldstable' && needs.calculate_version.outputs.has_android == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     needs:
       - calculate_version
       - build_android_library
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - variant: other
-            task: :app:assembleOtherRelease
-            output: app/build/outputs/apk/other/release/*.apk
-          - variant: other-legacy
-            task: :app:assembleOtherLegacyRelease
-            output: app/build/outputs/apk/otherLegacy/release/*.apk
+        include: ${{ fromJSON(needs.calculate_version.outputs.android_matrix) }}
     steps:
       - name: Checkout
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5
@@ -846,8 +821,20 @@ jobs:
         run: |-
           git ls-remote --exit-code --tags origin v${{ needs.calculate_version.outputs.version }} || echo "PUBLISHED=false" >> "$GITHUB_ENV"
           git tag v${{ needs.calculate_version.outputs.version }} -f
-      - name: Download libraries
-        uses: actions/download-artifact@v4
+      - name: Download libraries (resumed run)
+        if: inputs.resume_run_id != ''
+        continue-on-error: true
+        uses: actions/download-artifact@v5
+        with:
+          run-id: ${{ inputs.resume_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          pattern: libbox-android-*
+          path: libbox-inputs
+          merge-multiple: true
+      - name: Download libraries (current run)
+        if: needs.build_android_library.result == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@v5
         with:
           pattern: libbox-android-*
           path: libbox-inputs
@@ -1032,7 +1019,7 @@ jobs:
           LOCAL_PROPERTIES: ${{ secrets.LOCAL_PROPERTIES }}
   build_windows_library:
     name: Build Windows library
-    if: (github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Windows') && github.ref != 'refs/heads/oldstable'
+    if: (github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Windows') && github.ref != 'refs/heads/oldstable' && needs.calculate_version.outputs.has_windows_client == 'true'
     runs-on: ubuntu-latest
     needs:
       - calculate_version
@@ -1085,6 +1072,7 @@ jobs:
           if-no-files-found: error
   build_windows_client:
     name: Build Windows client (${{ matrix.arch }})
+    if: needs.calculate_version.outputs.has_windows_client == 'true'
     runs-on: windows-2025-vs2026
     timeout-minutes: 60
     needs:
@@ -1094,7 +1082,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        arch: [x64, arm64]
+        arch: ${{ fromJSON(needs.calculate_version.outputs.windows_client_matrix) }}
     steps:
       - name: Download Windows client and library
         uses: actions/download-artifact@v4
@@ -1147,7 +1135,7 @@ jobs:
           if-no-files-found: error
   build_linux_client:
     name: Build Linux client (${{ matrix.desktop_arch }})
-    if: (github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Linux') && github.ref != 'refs/heads/oldstable'
+    if: (github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Linux') && github.ref != 'refs/heads/oldstable' && needs.calculate_version.outputs.has_linux_client == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     needs:
@@ -1156,9 +1144,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        include:
-          - { desktop_arch: x64, go_arch: amd64, rust_target: x86_64-unknown-linux-gnu }
-          - { desktop_arch: arm64, go_arch: arm64, rust_target: aarch64-unknown-linux-gnu }
+        include: ${{ fromJSON(needs.calculate_version.outputs.linux_client_matrix) }}
     steps:
       - name: Checkout
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5
@@ -1327,23 +1313,14 @@ jobs:
     name: Build Apple library (${{ matrix.platform }})
     runs-on: ${{ matrix.build && 'macos-latest' || 'ubuntu-latest' }}
     timeout-minutes: 60
-    if: github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Apple' || inputs.build == 'Apple-release' || inputs.build == 'iOS' || inputs.build == 'macOS' || inputs.build == 'tvOS' || inputs.build == 'macOS-standalone' || inputs.build == 'iOS-jailbreak'
+    if: (github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Apple' || inputs.build == 'Apple-release' || inputs.build == 'iOS' || inputs.build == 'macOS' || inputs.build == 'tvOS' || inputs.build == 'macOS-standalone' || inputs.build == 'iOS-jailbreak') && needs.calculate_version.outputs.has_apple_lib == 'true'
     needs:
       - calculate_version
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
-        include:
-          - platform: ios
-            target: ios/arm64
-            build: ${{ github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Apple' || inputs.build == 'Apple-release' || inputs.build == 'iOS' || inputs.build == 'iOS-jailbreak' }}
-          - platform: tvos
-            target: tvos/arm64
-            build: ${{ github.event_name == 'workflow_dispatch' && (inputs.build == 'All' || inputs.build == 'Apple' || inputs.build == 'tvOS') }}
-          - platform: macos
-            target: macos
-            build: ${{ github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Apple' || inputs.build == 'Apple-release' || inputs.build == 'macOS' || inputs.build == 'macOS-standalone' }}
+        include: ${{ fromJSON(needs.calculate_version.outputs.apple_lib_matrix) }}
     steps:
       - name: Checkout
         if: matrix.build
@@ -1386,7 +1363,10 @@ jobs:
   build_apple:
     name: Build Apple release clients
     runs-on: ${{ matrix.if && 'macos-latest' || 'ubuntu-latest' }}
-    if: github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Apple-release' || inputs.build == 'macOS-standalone' || inputs.build == 'iOS-jailbreak'
+    permissions:
+      contents: read
+      actions: read
+    if: needs.calculate_version.result == 'success' && (needs.build_apple_library.result == 'success' || needs.build_apple_library.result == 'skipped') && !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Apple-release' || inputs.build == 'macOS-standalone' || inputs.build == 'iOS-jailbreak')
     needs:
       - calculate_version
       - build_apple_library
@@ -1395,7 +1375,7 @@ jobs:
       matrix:
         include:
           - name: macOS-standalone
-            if: ${{ needs.calculate_version.outputs.has_apple_standalone == 'true' && (github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Apple-release' || inputs.build == 'macOS-standalone') }}
+            if: ${{ needs.calculate_version.outputs.has_apple_standalone == 'true' && needs.calculate_version.outputs.need_apple_standalone == 'true' && (github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Apple-release' || inputs.build == 'macOS-standalone') }}
             type: standalone
             platform: macos
             variant: all
@@ -1406,7 +1386,7 @@ jobs:
             upload_extension: ''
             altool_platform: ''
           - name: iOS-jailbreak
-            if: ${{ github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Apple-release' || inputs.build == 'iOS-jailbreak' }}
+            if: ${{ needs.calculate_version.outputs.need_apple_jailbreak == 'true' && (github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Apple-release' || inputs.build == 'iOS-jailbreak') }}
             type: jailbreak
             platform: ios
             variant: ''
@@ -1594,9 +1574,19 @@ jobs:
         if: matrix.if && matrix.type != 'jailbreak'
         run: |-
           defaults write com.apple.dt.Xcode IDESkipPackagePluginFingerprintValidatation -bool YES
-      - name: Download library
-        if: matrix.if
-        uses: actions/download-artifact@v4
+      - name: Download library (resumed run)
+        if: matrix.if && inputs.resume_run_id != ''
+        continue-on-error: true
+        uses: actions/download-artifact@v5
+        with:
+          run-id: ${{ inputs.resume_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          name: libbox-apple-${{ matrix.platform }}
+          path: clients/apple/Frameworks/Libbox
+      - name: Download library (current run)
+        if: matrix.if && needs.build_apple_library.result == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@v5
         with:
           name: libbox-apple-${{ matrix.platform }}
           path: clients/apple/Frameworks/Libbox
@@ -1789,12 +1779,32 @@ jobs:
           git ls-remote --exit-code --tags origin v${{ needs.calculate_version.outputs.version }} || echo "PUBLISHED=false" >> "$GITHUB_ENV"
           git tag v${{ needs.calculate_version.outputs.version }} -f
           echo "VERSION=${{ needs.calculate_version.outputs.version }}" >> "$GITHUB_ENV"
+      - name: Download builds (resumed run)
+        if: inputs.resume_run_id != ''
+        continue-on-error: true
+        uses: actions/download-artifact@v5
+        with:
+          run-id: ${{ inputs.resume_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          pattern: binary-*
+          path: dist
+          merge-multiple: true
       - name: Download builds
+        continue-on-error: true
         uses: actions/download-artifact@v5
         with:
           pattern: binary-*
           path: dist
           merge-multiple: true
+      - name: Download Apple libraries (resumed run, unsigned)
+        if: needs.calculate_version.outputs.has_apple_standalone != 'true' && inputs.resume_run_id != ''
+        continue-on-error: true
+        uses: actions/download-artifact@v5
+        with:
+          run-id: ${{ inputs.resume_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          pattern: libbox-apple-*
+          path: apple-libbox
       - name: Download Apple libraries (unsigned)
         if: needs.calculate_version.outputs.has_apple_standalone != 'true'
         continue-on-error: true
