@@ -46,6 +46,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		Password:                   options.Password,
 		Path:                       options.Path,
 		Headers:                    headers,
+		DelHost:                    options.DelHost,
 		Version:                    http.ResolveVersion(options.Version, options.Path, headers.Get("Host")),
 		DisableVersionFallback:     options.DisableVersionFallback,
 		ConnectionRotationInterval: time.Duration(options.ConnectionRotationInterval),

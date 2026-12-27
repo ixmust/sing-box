@@ -32,6 +32,8 @@ import (
 
 var _ ParallelNetworkDialer = (*DefaultDialer)(nil)
 
+var DoNotSelectInterface bool
+
 type DefaultDialer struct {
 	dialer                 tfo.Dialer
 	udpListener            net.ListenConfig
@@ -275,7 +277,7 @@ func (d *DefaultDialer) DialContext(ctx context.Context, network string, address
 	} else if address.IsDomain() {
 		return nil, E.New("domain not resolved")
 	}
-	if d.networkStrategy == nil || !d.canUseNetworkStrategy.Load() {
+	if DoNotSelectInterface || d.networkStrategy == nil || !d.canUseNetworkStrategy.Load() {
 		if d.netns == "" && address.Addr.Zone() == "" && isLinkScoped(address.Addr) {
 			if d.bindInterface != "" {
 				address.Addr = address.Addr.WithZone(d.bindInterface)
@@ -363,7 +365,7 @@ func (d *DefaultDialer) DialParallelNetwork(ctx context.Context, network string,
 	if len(destinationAddresses) == 0 {
 		destinationAddresses = []netip.Addr{destination.Addr}
 	}
-	if d.networkStrategy == nil || !d.canUseNetworkStrategy.Load() {
+	if DoNotSelectInterface || d.networkStrategy == nil || !d.canUseNetworkStrategy.Load() {
 		strategy = nil
 	} else if strategy == nil {
 		strategy = d.networkStrategy
@@ -408,7 +410,7 @@ func (d *DefaultDialer) DialParallelNetwork(ctx context.Context, network string,
 }
 
 func (d *DefaultDialer) ListenPacket(ctx context.Context, destination M.Socksaddr) (net.PacketConn, error) {
-	if d.networkStrategy == nil || !d.canUseNetworkStrategy.Load() {
+	if DoNotSelectInterface || d.networkStrategy == nil || !d.canUseNetworkStrategy.Load() {
 		packetConn, err := listener.ListenNetworkNamespace[net.PacketConn](ctx, d.netns, func() (net.PacketConn, error) {
 			listenConfig := d.udpListener
 			if d.autoDetectBindFunc != nil {
@@ -440,7 +442,7 @@ func (d *DefaultDialer) ListenPacket(ctx context.Context, destination M.Socksadd
 }
 
 func (d *DefaultDialer) ICMPControl() control.Func {
-	if d.networkStrategy == nil || d.defaultNetworkStrategy && len(d.networkType) == 0 {
+	if DoNotSelectInterface || d.networkStrategy == nil || d.defaultNetworkStrategy && len(d.networkType) == 0 {
 		return d.dialer.Control
 	}
 	interfaceControl := d.serialInterfaceControl(*d.networkStrategy)
@@ -470,7 +472,7 @@ func (d *DefaultDialer) ListenSerialNetworkPacket(ctx context.Context, destinati
 }
 
 func (d *DefaultDialer) listenSerialInterfacePacket(ctx context.Context, destination M.Socksaddr, strategy *C.NetworkStrategy) (net.PacketConn, error) {
-	if d.networkStrategy == nil || !d.canUseNetworkStrategy.Load() {
+	if DoNotSelectInterface || d.networkStrategy == nil || !d.canUseNetworkStrategy.Load() {
 		strategy = nil
 	} else if strategy == nil {
 		strategy = d.networkStrategy

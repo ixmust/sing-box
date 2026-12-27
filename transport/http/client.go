@@ -44,6 +44,7 @@ type ClientOptions struct {
 	Password                   string
 	Path                       string
 	Headers                    http.Header
+	DelHost                    bool
 	Version                    int
 	DisableVersionFallback     bool
 	ConnectionRotationInterval time.Duration
@@ -75,6 +76,7 @@ type Client struct {
 	host                            string
 	path                            string
 	headers                         http.Header
+	delHost                         bool
 	version                         int
 	disableVersionFallback          bool
 	http2                           *http2client.Client
@@ -150,6 +152,7 @@ func NewClient(options ClientOptions) (*Client, error) {
 		authorityOverride:      options.Authority,
 		path:                   options.Path,
 		headers:                options.Headers.Clone(),
+		delHost:                options.DelHost,
 		version:                options.Version,
 		disableVersionFallback: options.DisableVersionFallback,
 	}
@@ -157,7 +160,10 @@ func NewClient(options ClientOptions) (*Client, error) {
 		client.host = client.headers.Get("Host")
 		client.headers.Del("Host")
 	}
-	if client.host != "" && client.path != "" {
+	if client.delHost {
+		client.host = ""
+		client.version = 1
+	} else if client.host != "" && client.path != "" {
 		return nil, E.New("Host header and path are not allowed at the same time")
 	}
 	client.version = ResolveVersion(client.version, client.path, client.host)
@@ -316,7 +322,29 @@ func (c *Client) connect(ctx context.Context, conn net.Conn, destination M.Socks
 		}
 	}
 	maps.Copy(request.Header, buildRequestHeader(c.headers, c.authorization, false))
-	err := request.Write(conn)
+	var err error
+	if c.delHost {
+		var reqBuf []byte
+		reqBuf = append(reqBuf, "CONNECT "...)
+		reqBuf = append(reqBuf, destination.String()...)
+		reqBuf = append(reqBuf, c.path...)
+		reqBuf = append(reqBuf, " HTTP/1.1\r\n"...)
+		for k, vals := range request.Header {
+			if k == "Host" {
+				continue
+			}
+			for _, v := range vals {
+				reqBuf = append(reqBuf, k...)
+				reqBuf = append(reqBuf, ": "...)
+				reqBuf = append(reqBuf, v...)
+				reqBuf = append(reqBuf, "\r\n"...)
+			}
+		}
+		reqBuf = append(reqBuf, "\r\n"...)
+		_, err = conn.Write(reqBuf)
+	} else {
+		err = request.Write(conn)
+	}
 	if err != nil {
 		return nil, E.Cause(err, "write request")
 	}

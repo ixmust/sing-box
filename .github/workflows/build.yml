@@ -24,6 +24,7 @@ on:
           - tvOS
           - macOS-standalone
           - iOS-jailbreak
+          - Non-Apple
           - All
       test_message:
         description: "TestFlight test message"
@@ -156,7 +157,7 @@ jobs:
         run: python3 .github/resume_filter.py
   build:
     name: Build binary
-    if: (github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Binary') && needs.calculate_version.outputs.has_build == 'true'
+    if: (github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Non-Apple' || inputs.build == 'Binary') && needs.calculate_version.outputs.has_build == 'true'
     runs-on: ubuntu-latest
     needs:
       - calculate_version
@@ -621,7 +622,7 @@ jobs:
           path: "dist"
   build_windows:
     name: Build Windows binaries
-    if: (github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Binary') && needs.calculate_version.outputs.has_windows == 'true'
+    if: (github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Non-Apple' || inputs.build == 'Binary') && needs.calculate_version.outputs.has_windows == 'true'
     runs-on: windows-latest
     timeout-minutes: 45
     needs:
@@ -722,7 +723,7 @@ jobs:
           path: "dist"
   build_android_library:
     name: Build Android library (${{ matrix.go_arch }})
-    if: (github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Android' || inputs.build == 'publish-android') && github.ref != 'refs/heads/oldstable' && needs.calculate_version.outputs.has_android_lib == 'true'
+    if: (github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Non-Apple' || inputs.build == 'Android' || inputs.build == 'publish-android') && github.ref != 'refs/heads/oldstable' && needs.calculate_version.outputs.has_android_lib == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     needs:
@@ -791,7 +792,7 @@ jobs:
           if-no-files-found: error
   build_android:
     name: Build Android (${{ matrix.variant }})
-    if: needs.calculate_version.result == 'success' && (needs.build_android_library.result == 'success' || needs.build_android_library.result == 'skipped') && !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Android') && github.ref != 'refs/heads/oldstable' && needs.calculate_version.outputs.has_android == 'true'
+    if: needs.calculate_version.result == 'success' && (needs.build_android_library.result == 'success' || needs.build_android_library.result == 'skipped') && !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Non-Apple' || inputs.build == 'Android') && github.ref != 'refs/heads/oldstable' && needs.calculate_version.outputs.has_android == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -1060,7 +1061,7 @@ jobs:
           LOCAL_PROPERTIES: ${{ secrets.LOCAL_PROPERTIES }}
   build_windows_library:
     name: Build Windows library
-    if: (github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Windows') && github.ref != 'refs/heads/oldstable' && needs.calculate_version.outputs.has_windows_client == 'true'
+    if: (github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Non-Apple' || inputs.build == 'Windows') && github.ref != 'refs/heads/oldstable' && needs.calculate_version.outputs.has_windows_client == 'true'
     runs-on: ubuntu-latest
     needs:
       - calculate_version
@@ -1176,7 +1177,7 @@ jobs:
           if-no-files-found: error
   build_linux_client:
     name: Build Linux client (${{ matrix.desktop_arch }})
-    if: (github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Linux') && github.ref != 'refs/heads/oldstable' && needs.calculate_version.outputs.has_linux_client == 'true'
+    if: (github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Non-Apple' || inputs.build == 'Linux') && github.ref != 'refs/heads/oldstable' && needs.calculate_version.outputs.has_linux_client == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     needs:
@@ -1794,7 +1795,7 @@ jobs:
     steps: *build_apple_steps
   upload:
     name: Upload builds
-    if: "!failure() && github.event_name == 'workflow_dispatch' && (inputs.build == 'All' || inputs.build == 'Binary' || inputs.build == 'Android' || inputs.build == 'Windows' || inputs.build == 'Linux' || inputs.build == 'Apple' || inputs.build == 'Apple-release' || inputs.build == 'macOS-standalone' || inputs.build == 'iOS-jailbreak')"
+    if: "!failure() && github.event_name == 'workflow_dispatch' && (inputs.build == 'All' || inputs.build == 'Non-Apple' || inputs.build == 'Binary' || inputs.build == 'Android' || inputs.build == 'Windows' || inputs.build == 'Linux' || inputs.build == 'Apple' || inputs.build == 'Apple-release' || inputs.build == 'macOS-standalone' || inputs.build == 'iOS-jailbreak')"
     runs-on: ubuntu-latest
     permissions:
       actions: write

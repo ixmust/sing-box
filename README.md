@@ -13,9 +13,9 @@ The universal proxy platform.
 | 协议注册 | [类型常量](constant/proxy.go)和[注册表](include/registry.go)同时接入 `cns`、`tsubasa` 的入站与出站。两套配置分别定义在 [option/cns.go](option/cns.go) 和 [option/tsubasa.go](option/tsubasa.go)。 |
 | [CNS](protocol/cns) | 通过 HTTP CONNECT 承载 TCP 和可选 UDP，支持 TLS、自定义请求头及握手超时。出站可为 IPv6 服务器设置 `fallback_ipv4`，拨号或握手失败时尝试同端口 IPv4。独立服务端参考 [mmmdbybyd/CNS v0.4.3](https://github.com/mmmdbybyd/CNS/tree/5077eacdc2de49104fe2564b0607e06ba621102c)。 |
 | [Tsubasa](protocol/tsubasa) | 入站支持密码或多用户，TCP 流和 UDP 会话交给 sing-box 路由。出站支持多路径、端口跳跃及 FEC，对端需启用 streams。已适配新版 `OutboundReference.Tag`，继续拒绝不支持的 `detour` 和 `transport: tcp`。 |
-| [传输层](transport/tsubasa) | 与 [3915610/tsubasa · `3ab98c48`](https://github.com/3915610/tsubasa/tree/3ab98c482aa1b0b3fcdfc2a9aad6b65ae525c5ae) 对照，统一换行并还原模块路径后有 132 个文件相同。另改动 `relay/relay.go`、`relay/streams.go`，新增 [singbox_hooks.go](transport/tsubasa/relay/singbox_hooks.go)，使入站可直接转交流量，无需 TUN 设备。 |
-| 构建 | `go.mod` 将 gVisor 列为直接依赖，沿用上游版本。`.golangci.yml` 将引入的 Tsubasa 传输代码排除在 lint 和格式化范围外。 |
-| 发布工作流 | [构建](.github/workflows/build.yml)按凭据是否可用决定签名步骤，[软件包更新](.github/workflows/update-packages.yml)检查部署密钥。[Docker 工作流](.github/workflows/docker.yml)按当前仓库名生成小写的 GHCR 镜像地址。 |
+| [传输层](transport/tsubasa) | 2026-12-27 已同步至 [3915610/tsubasa · `abb829e4`](https://github.com/3915610/tsubasa/tree/abb829e477ab68e806f10cf07abc2a50588ce54f)（`312-dev`，含 312.25 及高丢包提速修复）。统一换行并还原模块路径后有 197 个文件与上游相同，另改动 `relay/relay.go`、`relay/streams.go`，新增 [singbox_hooks.go](transport/tsubasa/relay/singbox_hooks.go)，使入站可直接转交流量，无需 TUN 设备。 |
+| 构建 | `go.mod` 将 gVisor 列为直接依赖，沿用上游版本。`.golangci.yml` 将引入的 Tsubasa 传输代码排除在 lint 和格式化范围外。同时合入 NekoBox Android 内核所需的 `boxapi`、`nekoutils`、HTTP `del_host` 及 `common/dialer`、`protocol/group/selector.go`、`route/rule/rule_set_local.go` 适配补丁。 |
+| 发布工作流 | [构建](.github/workflows/build.yml)按凭据是否可用决定签名步骤，并新增 `Non-Apple` 选项以跳过 iOS / tvOS / macOS（Darwin）构建；[软件包更新](.github/workflows/update-packages.yml)检查部署密钥。[Docker 工作流](.github/workflows/docker.yml)按当前仓库名生成小写的 GHCR 镜像地址。 |
 
 可用 `go test -count=1 ./protocol/cns ./protocol/tsubasa` 复核双栈回退、TCP/UDP 收发、端口范围和双协议集成。NekoBox 的 `tsubasa.15-cns.3` 已同步到此基线，Android 专用补丁及构建脚本保存在同工作区的 `../cns-core-archive/cns.3/`。旧版 `cns.2` 基于 `v1.15.0-alpha.16`。
 

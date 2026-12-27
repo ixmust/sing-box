@@ -133,16 +133,16 @@ def main() -> None:
     event_name = os.environ.get("GITHUB_EVENT_NAME", "workflow_dispatch")
 
     pending_build = [m for m in BUILD_MATRIX if build_artifact_name(m) not in done]
-    pending_darwin = [m for m in DARWIN_MATRIX if darwin_artifact_name(m) not in done]
+    pending_darwin = [] if build_input == "Non-Apple" else [m for m in DARWIN_MATRIX if darwin_artifact_name(m) not in done]
     pending_windows = [m for m in WINDOWS_MATRIX if f"binary-windows_{m['arch']}" not in done]
     pending_android_lib = [a for a in ANDROID_LIB_ARCHES if f"libbox-android-{a}" not in done]
     pending_android = [m for m in ANDROID_MATRIX if f"binary-android-apks-{m['variant']}" not in done]
     pending_win_client = [a for a in WINDOWS_CLIENT_ARCHES if f"binary-windows-client-{a}" not in done]
     pending_linux_client = [m for m in LINUX_CLIENT_MATRIX if f"binary-linux-client-{m['desktop_arch']}" not in done]
 
-    want_ios = event_name != "workflow_dispatch" or build_input in ("All", "Apple", "Apple-release", "iOS", "iOS-jailbreak")
-    want_tvos = event_name == "workflow_dispatch" and build_input in ("All", "Apple", "tvOS")
-    want_macos = event_name != "workflow_dispatch" or build_input in ("All", "Apple", "Apple-release", "macOS", "macOS-standalone")
+    want_ios = build_input != "Non-Apple" and (event_name != "workflow_dispatch" or build_input in ("All", "Apple", "Apple-release", "iOS", "iOS-jailbreak"))
+    want_tvos = build_input != "Non-Apple" and event_name == "workflow_dispatch" and build_input in ("All", "Apple", "tvOS")
+    want_macos = build_input != "Non-Apple" and (event_name != "workflow_dispatch" or build_input in ("All", "Apple", "Apple-release", "macOS", "macOS-standalone"))
     apple_lib_candidates = [
         {"platform": "ios", "target": "ios/arm64", "build": want_ios},
         {"platform": "tvos", "target": "tvos/arm64", "build": want_tvos},
@@ -152,8 +152,8 @@ def main() -> None:
         m for m in apple_lib_candidates if m["build"] and f"libbox-apple-{m['platform']}" not in done
     ]
 
-    need_apple_standalone = "binary-apple-standalone-all" not in done
-    need_apple_jailbreak = "binary-apple-jailbreak" not in done
+    need_apple_standalone = build_input != "Non-Apple" and "binary-apple-standalone-all" not in done
+    need_apple_jailbreak = build_input != "Non-Apple" and "binary-apple-jailbreak" not in done
 
     outputs = {
         "build_matrix": json.dumps(pending_build, separators=(",", ":")),
