@@ -877,7 +877,7 @@ jobs:
       - name: Update version
         if: github.event_name == 'workflow_dispatch'
         run: |-
-          go run -v ./cmd/internal/update_android_version --ci
+          go run -v ./cmd/internal/update_android_version --ci --nightly
       - name: Update nightly version
         if: github.event_name != 'workflow_dispatch'
         run: |-
@@ -1069,7 +1069,7 @@ jobs:
       - name: Update version
         if: github.event_name == 'workflow_dispatch'
         run: |-
-          go run -v ./cmd/internal/update_windows_version --ci
+          go run -v ./cmd/internal/update_windows_version --ci --nightly
       - name: Update nightly version
         if: github.event_name != 'workflow_dispatch'
         run: |-
@@ -1221,7 +1221,7 @@ jobs:
       - name: Update version
         if: github.event_name == 'workflow_dispatch'
         run: |-
-          go run -v ./cmd/internal/update_desktop_version --ci
+          go run -v ./cmd/internal/update_desktop_version --ci --nightly
       - name: Update nightly version
         if: github.event_name != 'workflow_dispatch'
         run: |-
