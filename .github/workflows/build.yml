@@ -138,6 +138,9 @@ jobs:
           # This recovery must reuse all four native libraries.
           if [[ "$INPUT_BUILD" == Android ]]; then
             grep -qx 'has_android_lib=false' "$GITHUB_OUTPUT"
+          elif [[ "$INPUT_BUILD" == iOS-jailbreak && -n "$RESUME_RUN_ID" ]]; then
+            # An iOS package recovery must never rebuild its native library.
+            grep -qx 'has_apple_lib=false' "$GITHUB_OUTPUT"
           elif [[ "$INPUT_BUILD" == All ]]; then
             # Only Darwin amd64 and the iOS package may still be missing.
             for group in build windows android_lib android windows_client linux_client apple_lib; do
@@ -1708,8 +1711,17 @@ jobs:
           xcodebuild -version
           make -C clients/apple build_ios_deb
           mkdir -p dist
-          cp "clients/apple/build/jailbreak/SFI-${VERSION}-iphoneos-arm64.deb" dist
-          cp "clients/apple/build/jailbreak/SFI-${VERSION}-iphoneos-arm64e.deb" dist
+          # The Apple project may strip a custom suffix from MARKETING_VERSION.
+          base_version="${VERSION%%[-+]*}"
+          for arch in arm64 arm64e; do
+            filename="SFI-${VERSION}-iphoneos-${arch}.deb"
+            source="clients/apple/build/jailbreak/$filename"
+            if [[ ! -s "$source" ]]; then
+              source="clients/apple/build/jailbreak/SFI-${base_version}-iphoneos-${arch}.deb"
+            fi
+            test -s "$source" || { echo "::error::Missing package for $arch"; exit 1; }
+            cp -v "$source" "dist/$filename"
+          done
         env:
           XCODEBUILD_CLONED_SOURCE_PACKAGES_DIR_PATH: ${{ runner.temp }}/SourcePackages
       - name: Report cache directory sizes
@@ -1728,6 +1740,7 @@ jobs:
         with:
           name: binary-apple-${{ matrix.type }}${{ matrix.variant && format('-{0}', matrix.variant) || '' }}
           path: 'dist'
+          if-no-files-found: error
   build_apple_app_store:
     name: Build Apple App Store clients
     runs-on: ${{ matrix.if && 'macos-latest' || 'ubuntu-latest' }}
@@ -1775,6 +1788,8 @@ jobs:
     steps: *build_apple_steps
   upload:
     name: Upload builds
+    env:
+      DRAFT_RECOVERY: ${{ inputs.build == 'iOS-jailbreak' && inputs.resume_run_id != '' }}
     if: "!failure() && github.event_name == 'workflow_dispatch' && (inputs.build == 'All' || inputs.build == 'Binary' || inputs.build == 'Android' || inputs.build == 'Windows' || inputs.build == 'Linux' || inputs.build == 'Apple' || inputs.build == 'Apple-release' || inputs.build == 'macOS-standalone' || inputs.build == 'iOS-jailbreak')"
     runs-on: ubuntu-latest
     permissions:
@@ -1801,6 +1816,7 @@ jobs:
         with:
           fetch-depth: 1
       - name: Cache ghr
+        if: env.DRAFT_RECOVERY != 'true'
         uses: actions/cache@v4
         id: cache-ghr
         with:
@@ -1808,7 +1824,7 @@ jobs:
             ~/go/bin/ghr
           key: ghr
       - name: Setup ghr
-        if: steps.cache-ghr.outputs.cache-hit != 'true'
+        if: env.DRAFT_RECOVERY != 'true' && steps.cache-ghr.outputs.cache-hit != 'true'
         run: |-
           cd $HOME
           git clone https://github.com/nekohasekai/ghr ghr
@@ -1849,12 +1865,15 @@ jobs:
             [[ -z "$rid" ]] && continue
             tmp_dir="$RUNNER_TEMP/resume-bin-$rid"
             rm -rf "$tmp_dir" && mkdir -p "$tmp_dir"
-            if gh run download "$rid" -p "binary-*" -D "$tmp_dir" 2>/dev/null; then
+            if gh run download "$rid" -p "binary-*" -D "$tmp_dir"; then
               find "$tmp_dir" -type f -exec cp -f {} dist/ \;
+            elif [[ "$DRAFT_RECOVERY" == true ]]; then
+              echo "::error::Failed to collect artifacts from run $rid"
+              exit 1
             fi
           done
       - name: Download builds
-        continue-on-error: true
+        continue-on-error: ${{ env.DRAFT_RECOVERY != 'true' }}
         uses: actions/download-artifact@v5
         with:
           pattern: binary-*
@@ -1894,7 +1913,7 @@ jobs:
             done
           fi
       - name: Keep existing draft assets when completing this recovery
-        if: inputs.build == 'All' && inputs.resume_run_id != ''
+        if: (inputs.build == 'All' || env.DRAFT_RECOVERY == 'true') && inputs.resume_run_id != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |-
@@ -1903,6 +1922,12 @@ jobs:
           [[ "$release_id" =~ ^[0-9]+$ ]]
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$release_id/assets?per_page=100" \
             --jq '.[] | select(.state=="uploaded" and .size>0) | .name' > "$RUNNER_TEMP/draft-assets"
+          if [[ "$DRAFT_RECOVERY" == true ]]; then
+            for name in "SFI-$VERSION-iphoneos-arm64.deb" "SFI-$VERSION-iphoneos-arm64e.deb" \
+                        "sing-box-$VERSION-darwin-amd64.tar.gz" "sing-box-$VERSION-darwin-amd64-legacy-macos-10.13.tar.gz"; do
+              test -s "dist/$name" || { echo "::error::Missing $name"; exit 1; }
+            done
+          fi
           mkdir -p "$RUNNER_TEMP/already-uploaded"
           for asset in dist/*; do
             if grep -Fxq -- "${asset##*/}" "$RUNNER_TEMP/draft-assets"; then
@@ -1915,15 +1940,27 @@ jobs:
         uses: actions/attest@f7c74d28b9d84cb8768d0b8ca14a4bac6ef463e6 # v4.2.0
         with:
           subject-path: 'dist/**'
+      - name: Add missing assets to the existing draft
+        if: env.DRAFT_RECOVERY == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |-
+          set -euo pipefail
+          [[ "$(gh release view "v$VERSION" --json isDraft --jq .isDraft)" == true ]]
+          shopt -s nullglob
+          files=(dist/*)
+          if (( ${#files[@]} )); then
+            gh release upload "v$VERSION" "${files[@]}"
+          fi
       - name: Upload builds
-        if: ${{ env.PUBLISHED == 'false' }}
+        if: env.DRAFT_RECOVERY != 'true' && env.PUBLISHED == 'false'
         run: |-
           export PATH="$PATH:$HOME/go/bin"
           ghr --replace --draft --prerelease -p 5 "v${VERSION}" dist
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Replace builds
-        if: ${{ env.PUBLISHED != 'false' }}
+        if: env.DRAFT_RECOVERY != 'true' && env.PUBLISHED != 'false'
         run: |-
           export PATH="$PATH:$HOME/go/bin"
           ghr --replace -p 5 "v${VERSION}" dist
