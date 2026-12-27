@@ -18,5 +18,5 @@ func newRouteJournal(tun string) *routeJournal {
 	if err != nil || tv.Sec == 0 {
 		return nil
 	}
-	return &routeJournal{Path: filepath.Join("/var/run/tsubasa", "routes-"+journalName(tun)+".json"), Boot: tv.Sec}
+	return &routeJournal{Path: filepath.Join("/var/run/tsubasa", "routes-"+journalName(tun)+".json"), Boot: int64(tv.Sec)}
 }
