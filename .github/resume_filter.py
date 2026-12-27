@@ -115,7 +115,10 @@ def load_existing_artifacts() -> set[str]:
     names: set[str] = set()
     for run_id in [x.strip() for x in raw_ids.split(",") if x.strip()]:
         out = subprocess.check_output(
-            ["gh", "api", "--paginate", f"repos/{repo}/actions/runs/{run_id}/artifacts", "--jq", ".artifacts[].name"],
+            [
+                "gh", "api", "--paginate", f"repos/{repo}/actions/runs/{run_id}/artifacts",
+                "--jq", ".artifacts[] | select(.expired == false) | .name",
+            ],
             text=True,
         )
         for line in out.splitlines():
@@ -159,6 +162,7 @@ def main() -> None:
         "has_darwin": "true" if pending_darwin else "false",
         "windows_matrix": json.dumps(pending_windows, separators=(",", ":")),
         "has_windows": "true" if pending_windows else "false",
+        "android_lib_arches": " ".join(ANDROID_LIB_ARCHES),
         "android_lib_matrix": json.dumps(pending_android_lib, separators=(",", ":")),
         "has_android_lib": "true" if pending_android_lib else "false",
         "android_matrix": json.dumps(pending_android, separators=(",", ":")),

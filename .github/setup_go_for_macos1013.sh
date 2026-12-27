@@ -19,8 +19,13 @@ fi
 
 mkdir -p "$HOME/go"
 cd "$HOME/go"
-wget "https://dl.google.com/go/go${VERSION}.darwin-arm64.tar.gz"
-tar -xzf "go${VERSION}.darwin-arm64.tar.gz"
+case "$(uname -m)" in
+  x86_64) host_arch=amd64 ;;
+  arm64) host_arch=arm64 ;;
+  *) exit 1 ;;
+esac
+wget "https://dl.google.com/go/go${VERSION}.darwin-${host_arch}.tar.gz"
+tar -xzf "go${VERSION}.darwin-${host_arch}.tar.gz"
 #cp -a go go_bootstrap
 mv go go_osx
 cd go_osx

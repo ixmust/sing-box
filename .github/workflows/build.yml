@@ -60,6 +60,7 @@ jobs:
       has_darwin: ${{ steps.resume.outputs.has_darwin }}
       windows_matrix: ${{ steps.resume.outputs.windows_matrix }}
       has_windows: ${{ steps.resume.outputs.has_windows }}
+      android_lib_arches: ${{ steps.resume.outputs.android_lib_arches }}
       android_lib_matrix: ${{ steps.resume.outputs.android_lib_matrix }}
       has_android_lib: ${{ steps.resume.outputs.has_android_lib }}
       android_matrix: ${{ steps.resume.outputs.android_matrix }}
@@ -127,6 +128,25 @@ jobs:
           [[ -n "$APPLE_DEVELOPMENT_CERTIFICATES_P12" && -n "$APPLE_DISTRIBUTION_CERTIFICATES_P12" ]] && echo "has_apple_app_store=true" >> "$GITHUB_OUTPUT" || echo "has_apple_app_store=false" >> "$GITHUB_OUTPUT"
           [[ -n "$ASC_KEY" && -n "$ASC_KEY_ID" ]] && echo "has_asc_key=true" >> "$GITHUB_OUTPUT" || echo "has_asc_key=false" >> "$GITHUB_OUTPUT"
           [[ -n "$PACKAGES_DEPLOY_KEY" ]] && echo "has_packages_deploy_key=true" >> "$GITHUB_OUTPUT" || echo "has_packages_deploy_key=false" >> "$GITHUB_OUTPUT"
+      - name: Wait for previous runs before computing pending targets
+        if: inputs.resume_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESUME_RUN_IDS: ${{ inputs.resume_run_id }}
+        run: |-
+          set -euo pipefail
+          IFS=',' read -ra RUN_IDS <<< "$RESUME_RUN_IDS"
+          for rid in "${RUN_IDS[@]}"; do
+            rid="$(echo "$rid" | xargs)"
+            [[ -z "$rid" ]] && continue
+            [[ "$rid" =~ ^[0-9]+$ && "$rid" != "$GITHUB_RUN_ID" ]] || exit 1
+            while true; do
+              status="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$rid" --jq .status)"
+              [[ "$status" == completed ]] && break
+              echo "Waiting for run $rid"
+              sleep 30
+            done
+          done
       - name: Compute pending build matrices (resume support)
         id: resume
         env:
@@ -501,7 +521,7 @@ jobs:
   build_darwin:
     name: Build Darwin binaries
     if: ${{ !failure() && !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Binary') && needs.calculate_version.outputs.has_darwin == 'true' }}
-    runs-on: macos-latest
+    runs-on: ${{ matrix.arch == 'amd64' && 'macos-26-intel' || 'macos-latest' }}
     timeout-minutes: 45
     needs:
       - calculate_version
@@ -535,7 +555,7 @@ jobs:
         with:
           path: |
             ~/go/go_osx
-          key: go_osx_1275
+          key: go_osx_1275-${{ runner.arch }}
       - name: Setup Go for macOS 10.13
         if: matrix.legacy_osx && steps.cache-go-for-macos1013.outputs.cache-hit != 'true'
         env:
@@ -850,7 +870,13 @@ jobs:
           path: libbox-inputs
           merge-multiple: true
       - name: Merge libraries
+        env:
+          ANDROID_LIB_ARCHES: ${{ needs.calculate_version.outputs.android_lib_arches }}
         run: |-
+          for arch in $ANDROID_LIB_ARCHES; do
+            test -s "libbox-inputs/$arch/libbox.aar"
+            test -s "libbox-inputs/$arch/libbox-legacy.aar"
+          done
           go run ./cmd/internal/merge_aar -output libbox.aar libbox-inputs/*/libbox.aar
           go run ./cmd/internal/merge_aar -output libbox-legacy.aar libbox-inputs/*/libbox-legacy.aar
       - name: Checkout main branch
@@ -881,9 +907,14 @@ jobs:
           go run -v ./cmd/internal/update_android_version --ci --nightly
       - name: Build
         run: |-
+          set -euo pipefail
           mkdir -p clients/android/app/libs
           cp *.aar clients/android/app/libs
           cd clients/android
+          # Without release credentials let the existing ad-hoc signing step sign the APKs.
+          if [[ -z "$LOCAL_PROPERTIES" ]]; then
+            sed -i '/^[[:space:]]*signingConfig = signingConfigs.getByName("release")$/d' app/build.gradle.kts
+          fi
           ./gradlew --build-cache --parallel ${{ matrix.task }}
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
@@ -897,22 +928,22 @@ jobs:
           cp clients/android/${{ matrix.output }} dist
           if [[ -z "$LOCAL_PROPERTIES" ]]; then
             APKSIGNER="$(ls -1 "${ANDROID_HOME:-$HOME/Android/Sdk}"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n1 || true)"
-            if [[ -n "$APKSIGNER" ]]; then
-              AD_HOC_KS="$RUNNER_TEMP/adhoc-release.jks"
-              keytool -genkeypair -v -keystore "$AD_HOC_KS" -storepass android -keypass android \
-                -alias singbox -keyalg RSA -keysize 2048 -validity 10000 \
-                -dname "CN=sing-box,O=sing-box"
-              for apk in dist/*.apk; do
-                if ! "$APKSIGNER" verify "$apk" >/dev/null 2>&1; then
-                  signed="${apk/-unsigned.apk/.apk}"
-                  "$APKSIGNER" sign --ks "$AD_HOC_KS" --ks-pass pass:android --key-pass pass:android --out "$signed" "$apk"
-                  if [[ "$signed" != "$apk" ]]; then
-                    rm -f "$apk"
-                  fi
+            test -x "$APKSIGNER" || { echo "::error::apksigner not found"; exit 1; }
+            AD_HOC_KS="$RUNNER_TEMP/adhoc-release.jks"
+            keytool -genkeypair -v -keystore "$AD_HOC_KS" -storepass android -keypass android \
+              -alias singbox -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=sing-box,O=sing-box"
+            for apk in dist/*.apk; do
+              if ! "$APKSIGNER" verify "$apk" >/dev/null 2>&1; then
+                signed="${apk/-unsigned.apk/.apk}"
+                "$APKSIGNER" sign --ks "$AD_HOC_KS" --ks-pass pass:android --key-pass pass:android --out "$signed" "$apk"
+                "$APKSIGNER" verify "$signed"
+                if [[ "$signed" != "$apk" ]]; then
+                  rm -f "$apk"
                 fi
-              done
-              rm -f dist/*.idsig "$AD_HOC_KS"
-            fi
+              fi
+            done
+            rm -f dist/*.idsig "$AD_HOC_KS"
           fi
           VERSION_CODE=$(grep VERSION_CODE clients/android/version.properties | cut -d= -f2)
           VERSION_NAME=$(grep VERSION_NAME clients/android/version.properties | cut -d= -f2)
@@ -1372,7 +1403,7 @@ jobs:
           if-no-files-found: error
   build_apple:
     name: Build Apple release clients
-    runs-on: ${{ matrix.if && 'macos-latest' || 'ubuntu-latest' }}
+    runs-on: ${{ matrix.if && 'xcode-27' || 'ubuntu-latest' }}
     permissions:
       contents: read
       actions: read
@@ -1451,6 +1482,7 @@ jobs:
         run: |-
           cd clients/apple
           git checkout dev
+          git submodule update --init --recursive
       - name: Cache Swift packages
         if: matrix.if
         uses: actions/cache@v4
@@ -1681,10 +1713,21 @@ jobs:
       - name: Build jailbreak package
         if: matrix.if && matrix.type == 'jailbreak'
         run: |-
+          test -s clients/apple/Frameworks/Libbox/Package.swift
+          xcodebuild -version
           make -C clients/apple build_ios_deb
           mkdir -p dist
-          cp "clients/apple/build/jailbreak/SFI-${VERSION}-iphoneos-arm64.deb" dist
-          cp "clients/apple/build/jailbreak/SFI-${VERSION}-iphoneos-arm64e.deb" dist
+          # The Apple project may strip a custom suffix from MARKETING_VERSION.
+          base_version="${VERSION%%[-+]*}"
+          for arch in arm64 arm64e; do
+            filename="SFI-${VERSION}-iphoneos-${arch}.deb"
+            source="clients/apple/build/jailbreak/$filename"
+            if [[ ! -s "$source" ]]; then
+              source="clients/apple/build/jailbreak/SFI-${base_version}-iphoneos-${arch}.deb"
+            fi
+            test -s "$source" || { echo "::error::Missing package for $arch"; exit 1; }
+            cp -v "$source" "dist/$filename"
+          done
         env:
           XCODEBUILD_CLONED_SOURCE_PACKAGES_DIR_PATH: ${{ runner.temp }}/SourcePackages
       - name: Report cache directory sizes
@@ -1703,6 +1746,7 @@ jobs:
         with:
           name: binary-apple-${{ matrix.type }}${{ matrix.variant && format('-{0}', matrix.variant) || '' }}
           path: 'dist'
+          if-no-files-found: error
   build_apple_app_store:
     name: Build Apple App Store clients
     runs-on: ${{ matrix.if && 'macos-latest' || 'ubuntu-latest' }}
@@ -1775,7 +1819,19 @@ jobs:
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5
         with:
           fetch-depth: 1
+      - name: Find existing draft for resumed builds
+        id: draft
+        if: inputs.resume_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.calculate_version.outputs.version }}
+        run: |-
+          set -euo pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft) | [.tag_name, .id] | @tsv' > "$RUNNER_TEMP/drafts.tsv"
+          awk -F '\t' -v tag="v$VERSION" '$1 == tag {print "id=" $2; exit}' "$RUNNER_TEMP/drafts.tsv" >> "$GITHUB_OUTPUT"
       - name: Cache ghr
+        if: steps.draft.outputs.id == ''
         uses: actions/cache@v4
         id: cache-ghr
         with:
@@ -1783,7 +1839,7 @@ jobs:
             ~/go/bin/ghr
           key: ghr
       - name: Setup ghr
-        if: steps.cache-ghr.outputs.cache-hit != 'true'
+        if: steps.draft.outputs.id == '' && steps.cache-ghr.outputs.cache-hit != 'true'
         run: |-
           cd $HOME
           git clone https://github.com/nekohasekai/ghr ghr
@@ -1797,6 +1853,7 @@ jobs:
       - name: Download builds (resumed runs)
         if: inputs.resume_run_id != ''
         env:
+          INCLUDE_APPLE_LIBS: ${{ needs.calculate_version.outputs.has_apple_standalone != 'true' }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RESUME_RUN_IDS: ${{ inputs.resume_run_id }}
         run: |-
@@ -1808,31 +1865,22 @@ jobs:
             [[ -z "$rid" ]] && continue
             tmp_dir="$RUNNER_TEMP/resume-bin-$rid"
             rm -rf "$tmp_dir" && mkdir -p "$tmp_dir"
-            if gh run download "$rid" -p "binary-*" -D "$tmp_dir" 2>/dev/null; then
+            names="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$rid/artifacts?per_page=100" \
+              --jq '.artifacts[] | select(.expired == false) | .name')"
+            if grep -q '^binary-' <<< "$names"; then
+              gh run download "$rid" -p "binary-*" -D "$tmp_dir"
               find "$tmp_dir" -type f -exec cp -f {} dist/ \;
+            fi
+            if [[ "$INCLUDE_APPLE_LIBS" == true ]] && grep -q '^libbox-apple-' <<< "$names"; then
+              gh run download "$rid" -p "libbox-apple-*" -D apple-libbox
             fi
           done
       - name: Download builds
-        continue-on-error: true
         uses: actions/download-artifact@v5
         with:
           pattern: binary-*
           path: dist
           merge-multiple: true
-      - name: Download Apple libraries (resumed runs, unsigned)
-        if: needs.calculate_version.outputs.has_apple_standalone != 'true' && inputs.resume_run_id != ''
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RESUME_RUN_IDS: ${{ inputs.resume_run_id }}
-        run: |-
-          set -euo pipefail
-          mkdir -p apple-libbox
-          IFS=',' read -ra RUN_IDS <<< "$RESUME_RUN_IDS"
-          for rid in "${RUN_IDS[@]}"; do
-            rid="$(echo "$rid" | xargs)"
-            [[ -z "$rid" ]] && continue
-            gh run download "$rid" -p "libbox-apple-*" -D apple-libbox 2>/dev/null || true
-          done
       - name: Download Apple libraries (unsigned)
         if: needs.calculate_version.outputs.has_apple_standalone != 'true'
         continue-on-error: true
@@ -1852,20 +1900,49 @@ jobs:
               tar -czf "dist/Libbox-${VERSION}-apple-${platform}.tar.gz" -C "$dir" .
             done
           fi
+      - name: Skip assets already uploaded to the draft
+        id: deduplicate
+        if: steps.draft.outputs.id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.draft.outputs.id }}
+        run: |-
+          set -euo pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?per_page=100" \
+            --jq '.[] | select(.state=="uploaded" and .size>0) | .name' > "$RUNNER_TEMP/draft-assets"
+          mkdir -p "$RUNNER_TEMP/already-uploaded"
+          for asset in dist/*; do
+            if grep -Fxq -- "${asset##*/}" "$RUNNER_TEMP/draft-assets"; then
+              mv "$asset" "$RUNNER_TEMP/already-uploaded/"
+            fi
+          done
+          if ! compgen -G 'dist/*' > /dev/null; then
+            echo "empty=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Attest build provenance
+        if: steps.deduplicate.outputs.empty != 'true'
         continue-on-error: true
         uses: actions/attest@f7c74d28b9d84cb8768d0b8ca14a4bac6ef463e6 # v4.2.0
         with:
           subject-path: 'dist/**'
+      - name: Add missing assets to the existing draft
+        if: steps.draft.outputs.id != '' && steps.deduplicate.outputs.empty != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ steps.draft.outputs.id }}
+        run: |-
+          set -euo pipefail
+          [[ "$(gh release view "v$VERSION" --json isDraft,databaseId --jq 'select(.isDraft) | .databaseId')" == "$RELEASE_ID" ]]
+          gh release upload "v$VERSION" dist/*
       - name: Upload builds
-        if: ${{ env.PUBLISHED == 'false' }}
+        if: steps.draft.outputs.id == '' && env.PUBLISHED == 'false'
         run: |-
           export PATH="$PATH:$HOME/go/bin"
           ghr --replace --draft --prerelease -p 5 "v${VERSION}" dist
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Replace builds
-        if: ${{ env.PUBLISHED != 'false' }}
+        if: steps.draft.outputs.id == '' && env.PUBLISHED != 'false'
         run: |-
           export PATH="$PATH:$HOME/go/bin"
           ghr --replace -p 5 "v${VERSION}" dist
