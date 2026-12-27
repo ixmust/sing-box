@@ -133,7 +133,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RESUME_RUN_ID: ${{ inputs.resume_run_id }}
           INPUT_BUILD: ${{ inputs.build }}
-        run: python3 .github/resume_filter.py
+        run: |-
+          python3 .github/resume_filter.py
+          # This recovery must reuse all four native libraries.
+          if [[ "$INPUT_BUILD" == Android ]]; then
+            grep -qx 'has_android_lib=false' "$GITHUB_OUTPUT"
+          fi
   build:
     name: Build binary
     if: (github.event_name != 'workflow_dispatch' || inputs.build == 'All' || inputs.build == 'Binary') && needs.calculate_version.outputs.has_build == 'true'
@@ -859,10 +864,10 @@ jobs:
           cd clients/android
           git checkout main
       - name: Checkout dev branch
-        if: github.ref == 'refs/heads/testing' || github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/testing' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/resume-52038317890'
         run: |-
           cd clients/android
-          git checkout dev
+          git checkout --detach 72d9c4f495e0aa451b0ee17c7a54a6ceacb298d3  # dev used for this release
       - name: Checkout submodule recursive
         run: |-
           cd clients/android
@@ -881,9 +886,18 @@ jobs:
           go run -v ./cmd/internal/update_android_version --ci --nightly
       - name: Build
         run: |-
+          set -euo pipefail
+          for arch in 386 amd64 arm arm64; do
+            test -s "libbox-inputs/$arch/libbox.aar"
+            test -s "libbox-inputs/$arch/libbox-legacy.aar"
+          done
           mkdir -p clients/android/app/libs
           cp *.aar clients/android/app/libs
           cd clients/android
+          # Without release credentials let the existing ad-hoc signing step sign the APKs.
+          if [[ -z "$LOCAL_PROPERTIES" ]]; then
+            sed -i '/^[[:space:]]*signingConfig = signingConfigs.getByName("release")$/d' app/build.gradle.kts
+          fi
           ./gradlew --build-cache --parallel ${{ matrix.task }}
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
@@ -897,6 +911,7 @@ jobs:
           cp clients/android/${{ matrix.output }} dist
           if [[ -z "$LOCAL_PROPERTIES" ]]; then
             APKSIGNER="$(ls -1 "${ANDROID_HOME:-$HOME/Android/Sdk}"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n1 || true)"
+            test -x "$APKSIGNER"
             if [[ -n "$APKSIGNER" ]]; then
               AD_HOC_KS="$RUNNER_TEMP/adhoc-release.jks"
               keytool -genkeypair -v -keystore "$AD_HOC_KS" -storepass android -keypass android \
@@ -906,6 +921,7 @@ jobs:
                 if ! "$APKSIGNER" verify "$apk" >/dev/null 2>&1; then
                   signed="${apk/-unsigned.apk/.apk}"
                   "$APKSIGNER" sign --ks "$AD_HOC_KS" --ks-pass pass:android --key-pass pass:android --out "$signed" "$apk"
+                  "$APKSIGNER" verify "$signed"
                   if [[ "$signed" != "$apk" ]]; then
                     rm -f "$apk"
                   fi
@@ -1794,6 +1810,22 @@ jobs:
           git ls-remote --exit-code --tags origin v${{ needs.calculate_version.outputs.version }} || echo "PUBLISHED=false" >> "$GITHUB_ENV"
           git tag v${{ needs.calculate_version.outputs.version }} -f
           echo "VERSION=${{ needs.calculate_version.outputs.version }}" >> "$GITHUB_ENV"
+      - name: Wait for resumed runs before collecting their artifacts
+        if: inputs.resume_run_id != ''
+        timeout-minutes: 30
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RESUME_RUN_IDS: ${{ inputs.resume_run_id }}
+        run: |-
+          set -euo pipefail
+          IFS=',' read -ra RUN_IDS <<< "$RESUME_RUN_IDS"
+          for rid in "${RUN_IDS[@]}"; do
+            [[ "$rid" =~ ^[0-9]+$ ]]
+            until [[ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$rid" --jq .status)" == completed ]]; do
+              echo "Waiting for run $rid"
+              sleep 30
+            done
+          done
       - name: Download builds (resumed runs)
         if: inputs.resume_run_id != ''
         env:
