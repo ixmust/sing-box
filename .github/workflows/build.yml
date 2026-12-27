@@ -1893,6 +1893,23 @@ jobs:
               tar -czf "dist/Libbox-${VERSION}-apple-${platform}.tar.gz" -C "$dir" .
             done
           fi
+      - name: Keep existing draft assets when completing this recovery
+        if: inputs.build == 'All' && inputs.resume_run_id != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |-
+          set -euo pipefail
+          release_id="$(gh release view "v$VERSION" --json databaseId,isDraft --jq 'select(.isDraft) | .databaseId')"
+          [[ "$release_id" =~ ^[0-9]+$ ]]
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$release_id/assets?per_page=100" \
+            --jq '.[] | select(.state=="uploaded" and .size>0) | .name' > "$RUNNER_TEMP/draft-assets"
+          mkdir -p "$RUNNER_TEMP/already-uploaded"
+          for asset in dist/*; do
+            if grep -Fxq -- "${asset##*/}" "$RUNNER_TEMP/draft-assets"; then
+              mv "$asset" "$RUNNER_TEMP/already-uploaded/"
+            fi
+          done
+          ls -lh dist
       - name: Attest build provenance
         continue-on-error: true
         uses: actions/attest@f7c74d28b9d84cb8768d0b8ca14a4bac6ef463e6 # v4.2.0
